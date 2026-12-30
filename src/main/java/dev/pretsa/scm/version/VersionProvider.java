@@ -1,5 +1,6 @@
 package dev.pretsa.scm.version;
 
+import java.util.Optional;
 import org.apache.maven.api.di.Inject;
 import org.apache.maven.api.di.Named;
 import org.apache.maven.api.di.Singleton;
@@ -7,7 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Compute the project version by getting current version from scm via {@link ScmTagProvider} then computing the final version based on given configurations
+ * Compute the project version by getting current version from scm via {@link ScmVersionProvider} then computing the final version based on given configurations
  */
 @Named
 @Singleton
@@ -15,30 +16,34 @@ public class VersionProvider {
 
     private static final Logger logger = LoggerFactory.getLogger(VersionProvider.class);
 
-    private final ScmTagProvider scm;
+    /**
+     * Version assumed when the current version cannot be loaded from scm
+     */
+    private static final Version DEFAULT_VERSION = new Version(0, 0, 0);
+
+    private final ScmVersionProvider scm;
 
     /**
-     * Construct {@link VersionProvider} passing in {@link ScmTagProvider} that will be used to get the current scm version
-     * @param scmTagProvider provider to get current scm version
+     * Construct {@link VersionProvider} passing in {@link ScmVersionProvider} that will be used to get the current scm version
+     * @param scmVersionProvider provider to get current scm version
      */
     @Inject
-    public VersionProvider(ScmTagProvider scmTagProvider) {
-        this.scm = scmTagProvider;
+    public VersionProvider(ScmVersionProvider scmVersionProvider) {
+        this.scm = scmVersionProvider;
     }
 
     /**
      * Compute version based on given configurations
      * @param configuration configurations
      * @return the computed version
+     * @throws ScmTagException when the current version cannot be reliably loaded from scm, the computed version would be silently wrong
      */
     public String getVersion(Configuration configuration) {
-        String currentVersionTag = scm.getLatestTag(configuration.directory());
-        Version currentVersion = Version.parse(currentVersionTag);
-        Version finalVersion =
-                switch (configuration.versionType()) {
-                    case CURRENT -> currentVersion;
-                    case NEXT -> currentVersion.next(configuration.nextVersionComponent());
-                };
+        Version currentVersion = currentVersion(configuration);
+        Version finalVersion = switch (configuration.versionType()) {
+            case CURRENT -> currentVersion;
+            case NEXT -> currentVersion.next(configuration.nextVersionComponent());
+        };
 
         String finalVersionString =
                 finalVersion.formatted(configuration.versionQualifier().suffix());
@@ -49,5 +54,25 @@ public class VersionProvider {
                 .log("{} property computed to [{}] as the [{}]");
 
         return finalVersionString;
+    }
+
+    /**
+     * Get the current version from scm, the default version is assumed when there is no version history at all, snapshot and release versions are handled the same way.
+     * A version that cannot be reliably determined is never replaced by the default version, it would be silently wrong
+     * @param configuration configurations
+     * @return current version from scm
+     * @throws ScmTagException when the current version cannot be reliably loaded from scm
+     */
+    private Version currentVersion(Configuration configuration) {
+        Optional<Version> latestVersion = scm.getLatestVersion(configuration.directory());
+        if (latestVersion.isPresent()) {
+            return latestVersion.get();
+        }
+
+        logger.atWarn()
+                .addArgument(configuration.directory())
+                .addArgument(DEFAULT_VERSION.formatted())
+                .log("No current version found in {}, assuming default version [{}]");
+        return DEFAULT_VERSION;
     }
 }

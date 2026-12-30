@@ -14,7 +14,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * A maven {@link PropertyContributor} to provide version {@link Configuration#KEY_VERSION} property as a user property, delegates actual version computing to {@link VersionProvider}
+ * A maven {@link PropertyContributor} to provide version {@link Configuration#KEY_VERSION} property as a user property, delegates actual version computing to {@link VersionProvider}.
+ * Failures are propagated to fail the maven build with a clear cause, returning user properties without {@link Configuration#KEY_VERSION} would only fail later with an unresolved version expression
  */
 @Singleton
 @Named
@@ -35,31 +36,24 @@ public class VersionPropertyContributor implements PropertyContributor {
 
     @Override
     public Map<String, String> contribute(ProtoSession protoSession) {
-        try {
-            logger.atInfo().log("scm-version-maven-extension loaded");
+        logger.atInfo().log("scm-version-maven-extension loaded");
 
-            if (protoSession.getUserProperties().containsKey(Configuration.KEY_VERSION)) {
-                logger.atInfo()
-                        .addArgument(Configuration.KEY_VERSION)
-                        .addArgument(protoSession.getUserProperties().get(Configuration.KEY_VERSION))
-                        .log(
-                                "Found user defined property [{}], value set to [{}]. Nothing will be done! and other scm.* properties will be ignored");
-                return protoSession.getUserProperties();
-            }
-
-            Configuration configuration =
-                    ConfigurationBuilder.build(protoSession.getTopDirectory(), protoSession.getUserProperties());
-            String version = versionProvider.getVersion(configuration);
-
-            Map<String, String> result = new HashMap<>(protoSession.getUserProperties());
-            result.put(Configuration.KEY_VERSION, version);
-            return result;
-        } catch (Exception e) {
-            logger.atError()
+        if (protoSession.getUserProperties().containsKey(Configuration.KEY_VERSION)) {
+            logger.atInfo()
                     .addArgument(Configuration.KEY_VERSION)
-                    .addArgument(e.getMessage())
-                    .log("Error computing {} property, {}");
+                    .addArgument(protoSession.getUserProperties().get(Configuration.KEY_VERSION))
+                    .log(
+                            "Found user defined property [{}], value set to [{}]. Nothing will be done! and other scm.* properties will be ignored");
             return protoSession.getUserProperties();
         }
+
+        Configuration configuration =
+                ConfigurationBuilder.build(protoSession.getTopDirectory(), protoSession.getUserProperties());
+        String version = versionProvider.getVersion(configuration);
+
+        // maven replaces user properties with the returned map, the given ones have to be carried over
+        Map<String, String> result = new HashMap<>(protoSession.getUserProperties());
+        result.put(Configuration.KEY_VERSION, version);
+        return result;
     }
 }

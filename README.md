@@ -95,6 +95,12 @@ To keep it simple `scm-version-maven-extension` assumes that
   - SNAPSHOT which has `-SNAPSHOT` suffix e.g. `1.2.3-SNAPSHOT`
 - `scm-version-maven-extension` works with both annotated and lightweight Git tags
 
+## Tag conventions
+- A release tag is `[prefix-][v]MAJOR.MINOR.PATCH` e.g. `1.2.3`, `v1.2.3`, `myapp-1.2.3`, `myapp-v1.2.3`
+- Any other tag is not a release and is ignored e.g. `1.2.3-rc.1`, `1.2.3+build.5`, `1.2.3.4`, `1.2.3-SNAPSHOT`, `release/1.2.3`
+- The latest release tag reachable from `HEAD` is used, the highest version wins regardless of the order the tags were created in
+- Release tags on commits not reachable from `HEAD` e.g., on an unmerged branch, are ignored
+
 ## `scm-version-maven-extension` has three main options that can be combined to get the desired behavior
 
 ### 1. Version type: This tells `scm-version-maven-extension` what version to compute
@@ -168,7 +174,7 @@ mvn verify -Dscm.next.patch.snapshot
 ``` 
 - Next patch release version will compute the version to `1.2.4`
 ```
-mvn verify -Dscm.next.patch.release
+mvn verify -Dscm.next -Dscm.patch -Dscm.release
 ``` 
 - Next patch release version (shorthand) will compute the version to `1.2.4`
 ```
@@ -183,24 +189,46 @@ mvn verify -Dscm.next -Dscm.minor -Dscm.release
 mvn verify -Dscm.next.minor.release
 ```
 
-# Common warnings
+# When the version cannot be computed
 
 > [!NOTE]
-> When `scm-version-maven-extension` is not able to load the current project version from scm, a default version of `0.0.0` is assumed and a warning is logged.
+> Options are activated by their presence, values are ignored e.g., `-Dscm.next=false` activates `NEXT`
 
-
+Snapshot and release versions are handled the same way, there is no fail fast for one and fallback for the other
+- When there is no version history at all a default version of `0.0.0` is assumed and a warning is logged
+- When the version cannot be determined reliably the build fails instead of silently computing a wrong version
 
 - Project path is not a valid git repository
 ```
-[WARNING] Error loading tag at /project/path: One of setGitDir or setWorkTree must be called.
+[WARNING] Not a git repository [/project/path]
+[WARNING] No current version found in /project/path, assuming default version [0.0.0]
 ```
 
 - Project repository does not have any commits yet
 ```
-[WARNING] Error loading tag at /project/path: Ref HEAD cannot be resolved
+[WARNING] Git repository [/project/path] does not have any commit yet
+[WARNING] No current version found in /project/path, assuming default version [0.0.0]
 ```
 
-- Project git repository does not contain any tags matching a semantic version pattern
+- Project git repository does not contain any release tag reachable from `HEAD`, this is the normal state of a project before its first release
 ```
-[WARNING] Error loading tag at /project/path: No git tag matching supported glob [*[0-9]*.[0-9]*.[0-9]*]
+[WARNING] No current version found in /project/path, assuming default version [0.0.0]
 ```
+
+- Project is a shallow clone, its history is incomplete so it cannot be determined which release tag is the latest. This is the default checkout depth of many CI systems e.g., `actions/checkout` needs `fetch-depth: 0`
+```
+[ERROR] Shallow git repository [/project/path], fetch the full history to compute the version e.g., git fetch --unshallow
+```
+
+- Conflicting options e.g., `mvn verify -Dscm.current -Dscm.next`, the build fails with the cause instead of continuing with an unresolved `${scm.version}`
+```
+[ERROR] Multiple version types present, only one is allowed [NEXT, CURRENT].
+```
+
+# Performance
+Release tags are listed and the history is walked back from `HEAD` until the latest reachable release is found, so the cost grows with the distance
+to the latest release and not with the size of the repository. On a 100k commits repository this takes well under 100ms, in the same ballpark as `git describe`.
+
+Two situations cost more, both stay well below a second on a 100k commits repository
+- Release tags with a version higher than every reachable release e.g., tagged squash-merged branches, force the whole history to be walked
+- Thousands of loose tag refs e.g., after `git tag` without a `git gc`, as every annotated loose tag has to be read. Packed refs e.g., from a clone or a `git gc`, carry the tag target with them
