@@ -83,6 +83,7 @@ sequenceDiagram
 [DEBUG] No user defined property for version type, value set to NEXT
 [DEBUG] No user defined property for next version component, value set to PATCH
 [DEBUG] No user defined property for version qualifier, value set to SNAPSHOT
+[DEBUG] No user defined property for tag mode, value set to NEAREST
 [INFO] scm.version property computed to [1.2.4-SNAPSHOT] as the [NEXT PATCH SNAPSHOT]
 ```
 
@@ -98,10 +99,10 @@ To keep it simple `scm-version-maven-extension` assumes that
 ## Tag conventions
 - A release tag is `[prefix-][v]MAJOR.MINOR.PATCH` e.g. `1.2.3`, `v1.2.3`, `myapp-1.2.3`, `myapp-v1.2.3`
 - Any other tag is not a release and is ignored e.g. `1.2.3-rc.1`, `1.2.3+build.5`, `1.2.3.4`, `1.2.3-SNAPSHOT`, `release/1.2.3`
-- The latest release tag reachable from `HEAD` is used, the highest version wins regardless of the order the tags were created in
+- Which release tag is the current one depends on the tag mode, see option 4
 - Release tags on commits not reachable from `HEAD` e.g., on an unmerged branch, are ignored
 
-## `scm-version-maven-extension` has three main options that can be combined to get the desired behavior
+## `scm-version-maven-extension` has four main options that can be combined to get the desired behavior
 
 ### 1. Version type: This tells `scm-version-maven-extension` what version to compute
 > [!NOTE]  
@@ -132,6 +133,38 @@ To keep it simple `scm-version-maven-extension` assumes that
 |--------------|---------------|--------------------------------------------------------------------------|
 | RELEASE      | scm.release   | Will compute the version without any suffix e.g. `1.2.3`                 |
 | SNAPSHOT     | scm.snapshot  | Will compute the version adding `-SNAPSHOT` suffix e.g. `1.2.3-SNAPSHOT` |
+
+
+### 4. Tag mode: This tells `scm-version-maven-extension` which release tag is the current version
+> [!NOTE]  
+> Defaults to `NEAREST` if no option is supplied
+
+| Tag mode | Activate with | Description |
+|----------|---------------|-------------|
+| NEAREST  | scm.nearest   | The nearest release tag walking back from `HEAD` following the first parent only, like `git describe --first-parent`. A release tag on a merged branch e.g., tagged on the branch tip before merging it back, is not on that path and is ignored |
+| HIGHEST  | scm.highest   | The highest release tag reachable from `HEAD` through any parent, the version wins regardless of the order the tags were created in |
+
+Having merged a release branch tagged `1.2.0` on its tip back into a `main` that is still on `1.1.0`
+```mermaid
+ gitGraph
+     commit id: "A"
+     commit id: "B" tag: "1.1.0"
+     branch release
+     checkout main
+     commit id: "C"
+     checkout release
+     commit id: "R" tag: "1.2.0"
+     checkout main
+     merge release
+```
+- `NEAREST` computes the current version to `1.1.0`, `1.2.0` is only reachable through the second parent of the merge
+```
+mvn verify -Dscm.current -Dscm.release
+```
+- `HIGHEST` computes the current version to `1.2.0`
+```
+mvn verify -Dscm.current -Dscm.release -Dscm.highest
+```
 
 ## Shorthand options
 > [!TIP]  
@@ -215,20 +248,25 @@ Snapshot and release versions are handled the same way, there is no fail fast fo
 [WARNING] No current version found in /project/path, assuming default version [0.0.0]
 ```
 
-- Project is a shallow clone, its history is incomplete so it cannot be determined which release tag is the latest. This is the default checkout depth of many CI systems e.g., `actions/checkout` needs `fetch-depth: 0`
+- Project is a shallow clone, its history is incomplete so it cannot be determined which release tag is the current one, whatever the tag mode. This is the default checkout depth of many CI systems e.g., `actions/checkout` needs `fetch-depth: 0`
 ```
 [ERROR] Shallow git repository [/project/path], fetch the full history to compute the version e.g., git fetch --unshallow
 ```
 
-- Conflicting options e.g., `mvn verify -Dscm.current -Dscm.next`, the build fails with the cause instead of continuing with an unresolved `${scm.version}`
+- Conflicting options e.g., `mvn verify -Dscm.current -Dscm.next` or `mvn verify -Dscm.nearest -Dscm.highest`, the build fails with the cause instead of continuing with an unresolved `${scm.version}`
 ```
 [ERROR] Multiple version types present, only one is allowed [NEXT, CURRENT].
+[ERROR] Multiple tag modes present, only one is allowed [NEAREST, HIGHEST].
 ```
 
 # Performance
-Release tags are listed and the history is walked back from `HEAD` until the latest reachable release is found, so the cost grows with the distance
-to the latest release and not with the size of the repository. On a 100k commits repository this takes well under 100ms, in the same ballpark as `git describe`.
+Release tags are listed first, then the history is walked back from `HEAD` until the current release is found, so the cost grows with the distance to that release and not with the size of the repository.
+
+- `NEAREST` follows the first parent only and stops at the first tagged commit, like `git describe --first-parent`
+- `HIGHEST` has to prove that no higher release is reachable and stops as soon as the highest release tag is met
+
+On a 100k commits repository both take well under 100ms, in the same ballpark as `git describe`.
 
 Two situations cost more, both stay well below a second on a 100k commits repository
-- Release tags with a version higher than every reachable release e.g., tagged squash-merged branches, force the whole history to be walked
+- In `HIGHEST` mode, release tags with a version higher than every reachable release e.g., tagged squash-merged branches, force the whole history to be walked
 - Thousands of loose tag refs e.g., after `git tag` without a `git gc`, as every annotated loose tag has to be read. Packed refs e.g., from a clone or a `git gc`, carry the tag target with them

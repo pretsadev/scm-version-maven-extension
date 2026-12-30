@@ -8,12 +8,14 @@ import java.nio.file.Path;
  * @param versionType version type
  * @param nextVersionComponent next version component, only valid when version type is {@link VersionType#NEXT}
  * @param versionQualifier version qualifier
+ * @param tagMode tag mode, which release tag is the current version
  */
 public record Configuration(
         Path directory,
         VersionType versionType,
         Version.Component nextVersionComponent,
-        VersionQualifier versionQualifier) {
+        VersionQualifier versionQualifier,
+        TagMode tagMode) {
 
     /**
      * Property key for the final version to be used as the project version
@@ -84,6 +86,16 @@ public record Configuration(
      * Property key denoting version type {@link VersionType#NEXT}, next version component {@link Version.Component#PATCH} and version qualifier {@link VersionQualifier#SNAPSHOT}
      */
     public static final String KEY_NEXT_PATCH_SNAPSHOT = "scm.next.patch.snapshot";
+
+    /**
+     * Property key denoting tag mode {@link TagMode#NEAREST}
+     */
+    public static final String KEY_NEAREST = "scm.nearest";
+
+    /**
+     * Property key denoting tag mode {@link TagMode#HIGHEST}
+     */
+    public static final String KEY_HIGHEST = "scm.highest";
 
     /**
      * Short configuration description text

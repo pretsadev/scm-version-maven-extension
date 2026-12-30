@@ -1,6 +1,7 @@
 package dev.pretsa.scm.version.maven;
 
 import static dev.pretsa.scm.version.Configuration.*;
+import static dev.pretsa.scm.version.ScmVersionProviders.answering;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.pretsa.scm.version.ScmTagException;
@@ -20,11 +21,11 @@ class VersionPropertyContributorTest {
     static final Path dummyPath = Paths.get("dummy");
 
     static final VersionProvider dummyVersionProvider =
-            new VersionProvider(repositoryDir -> Optional.of(new Version(1, 2, 3)));
+            new VersionProvider(answering(repositoryDir -> Optional.of(new Version(1, 2, 3))));
 
-    static final ScmVersionProvider unreliable = repositoryDir -> {
+    static final ScmVersionProvider unreliable = answering(repositoryDir -> {
         throw new ScmTagException("Shallow git repository [" + repositoryDir + "]");
-    };
+    });
 
     // maven user properties can be immutable, the builder keeps whatever it is given
     static ProtoSession protoSession(Map<String, String> userProperties) {
@@ -98,6 +99,21 @@ class VersionPropertyContributorTest {
                 IllegalArgumentException.class,
                 () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
         assertTrue(exception.getMessage().contains("Multiple version types"));
+    }
+
+    @Test
+    void conflictingTagModeFails() {
+        // given a VersionPropertyContributor
+        VersionPropertyContributor versionPropertyContributor = new VersionPropertyContributor(dummyVersionProvider);
+
+        // when the input user properties have conflicting tag modes
+        Map<String, String> inputUserProperties = Map.of(KEY_NEAREST, "true", KEY_HIGHEST, "true");
+
+        // then the failure propagates to fail the build with the cause
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
+        assertTrue(exception.getMessage().contains("Multiple tag modes"));
     }
 
     @Test

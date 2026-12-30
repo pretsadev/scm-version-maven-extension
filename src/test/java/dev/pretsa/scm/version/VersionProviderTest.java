@@ -1,6 +1,7 @@
 package dev.pretsa.scm.version;
 
 import static dev.pretsa.scm.version.Configuration.*;
+import static dev.pretsa.scm.version.ScmVersionProviders.answering;
 import static dev.pretsa.scm.version.VersionProviderTest.TestData.from;
 import static dev.pretsa.scm.version.VersionProviderTest.TestData.of;
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,10 +22,10 @@ class VersionProviderTest {
     static final Path dummyPath = Paths.get("dummy");
     static final String CURRENT_SCM_VERSION = "0.0.0";
 
-    static final ScmVersionProvider noReleaseTags = directory -> Optional.empty();
-    static final ScmVersionProvider unreliable = directory -> {
+    static final ScmVersionProvider noReleaseTags = answering(directory -> Optional.empty());
+    static final ScmVersionProvider unreliable = answering(directory -> {
         throw new ScmTagException("Shallow git repository [" + directory + "]");
-    };
+    });
 
     record TestData(String scmVersion, String expectedVersion, Configuration configuration) {
         static TestData of(String expectedResolvedVersion, String... keys) {
@@ -92,7 +93,7 @@ class VersionProviderTest {
     void validVersion(TestData testData) {
         // when scm returns the current version
         VersionProvider versionProvider =
-                new VersionProvider(repositoryDir -> Optional.of(Version.parse(testData.scmVersion())));
+                new VersionProvider(answering(repositoryDir -> Optional.of(Version.parse(testData.scmVersion()))));
 
         // then the version matches the expected version
         String version = versionProvider.getVersion(testData.configuration());
@@ -118,5 +119,28 @@ class VersionProviderTest {
         assertThrows(
                 ScmTagException.class,
                 () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT_PATCH_RELEASE)));
+    }
+
+    @Test
+    void tagModeSelectsTheScmMethod() {
+        // given a scm answering a different version for each tag mode
+        ScmVersionProvider scm = new ScmVersionProvider() {
+
+            @Override
+            public Optional<Version> getNearestVersion(Path directory) {
+                return Optional.of(new Version(1, 2, 3));
+            }
+
+            @Override
+            public Optional<Version> getHighestVersion(Path directory) {
+                return Optional.of(new Version(2, 0, 0));
+            }
+        };
+        VersionProvider versionProvider = new VersionProvider(scm);
+
+        // then the configured tag mode decides which one is asked, nearest being the default
+        assertEquals("1.2.3", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE)));
+        assertEquals("1.2.3", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE, KEY_NEAREST)));
+        assertEquals("2.0.0", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE, KEY_HIGHEST)));
     }
 }

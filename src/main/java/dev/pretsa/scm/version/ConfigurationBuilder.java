@@ -16,6 +16,7 @@ public class ConfigurationBuilder {
     private static final String VERSION_TYPE = "version type";
     private static final String NEXT_VERSION_COMPONENT = "next version component";
     private static final String VERSION_QUALIFIER = "version qualifier";
+    private static final String TAG_MODE = "tag mode";
 
     private ConfigurationBuilder() {}
 
@@ -31,8 +32,9 @@ public class ConfigurationBuilder {
         VersionType versionType = getVersionType(properties.keySet());
         Version.Component nextVersionComponent = getNextVersionComponent(versionType, properties.keySet());
         VersionQualifier versionQualifier = getVersionQualifier(properties.keySet());
+        TagMode tagMode = getTagMode(properties.keySet());
 
-        return new Configuration(directory, versionType, nextVersionComponent, versionQualifier);
+        return new Configuration(directory, versionType, nextVersionComponent, versionQualifier, tagMode);
     }
 
     private static VersionType getVersionType(Set<String> keys) {
@@ -154,6 +156,27 @@ public class ConfigurationBuilder {
                 || keys.contains(Configuration.KEY_NEXT_MAJOR_SNAPSHOT)
                 || keys.contains(Configuration.KEY_NEXT_MINOR_SNAPSHOT)
                 || keys.contains(Configuration.KEY_NEXT_PATCH_SNAPSHOT);
+    }
+
+    private static TagMode getTagMode(Set<String> keys) {
+        boolean containsNearest = keys.contains(Configuration.KEY_NEAREST);
+        boolean containsHighest = keys.contains(Configuration.KEY_HIGHEST);
+
+        if (containsNearest && containsHighest) {
+            throw new IllegalArgumentException("Multiple tag modes present, only one is allowed [NEAREST, HIGHEST].");
+        }
+
+        if (containsHighest) {
+            logUserDefinedProperty(TAG_MODE, TagMode.HIGHEST.name());
+            return TagMode.HIGHEST;
+        }
+        if (containsNearest) {
+            logUserDefinedProperty(TAG_MODE, TagMode.NEAREST.name());
+            return TagMode.NEAREST;
+        }
+
+        logDefaultProperty(TAG_MODE, TagMode.NEAREST.name());
+        return TagMode.NEAREST;
     }
 
     private static void logUserDefinedProperty(String key, String value) {

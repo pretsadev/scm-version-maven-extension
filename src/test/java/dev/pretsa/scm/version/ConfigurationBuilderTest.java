@@ -2,6 +2,7 @@ package dev.pretsa.scm.version;
 
 import static dev.pretsa.scm.version.Configuration.*;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Path;
@@ -55,6 +56,21 @@ class ConfigurationBuilderTest {
             List.of(KEY_NEXT_MINOR_RELEASE),
             List.of(KEY_NEXT_PATCH_RELEASE));
 
+    static List<List<String>> tagMode = List.of(
+            List.of(KEY_NEAREST),
+            List.of(KEY_HIGHEST),
+            List.of(KEY_HIGHEST, KEY_NEXT),
+            List.of(KEY_NEAREST, KEY_CURRENT, KEY_RELEASE),
+            List.of(KEY_HIGHEST, KEY_NEXT_MINOR_RELEASE));
+
+    record TagModeInput(List<String> keys, TagMode expected) {}
+
+    static List<TagModeInput> tagModeParsed = List.of(
+            new TagModeInput(List.of(), TagMode.NEAREST),
+            new TagModeInput(List.of(KEY_NEAREST), TagMode.NEAREST),
+            new TagModeInput(List.of(KEY_HIGHEST), TagMode.HIGHEST),
+            new TagModeInput(List.of(KEY_HIGHEST, KEY_NEXT_PATCH_RELEASE), TagMode.HIGHEST));
+
     @ParameterizedTest
     @FieldSource("versionType")
     @FieldSource("versionComponent")
@@ -64,6 +80,7 @@ class ConfigurationBuilderTest {
     @FieldSource("versionComponentWithQualifier")
     @FieldSource("versionTypeWithQualifierAndComponent")
     @FieldSource("versionShorthand")
+    @FieldSource("tagMode")
     void GoodInput(List<String> keys) {
         // given configuration properties input by the user
         Map<String, String> properties = keys.stream().collect(Collectors.toMap(key -> key, key -> "true"));
@@ -104,15 +121,30 @@ class ConfigurationBuilderTest {
 
     static List<List<String>> versionQualifierConflict = List.of(List.of(KEY_RELEASE, KEY_SNAPSHOT));
 
+    static List<List<String>> tagModeConflict = List.of(List.of(KEY_NEAREST, KEY_HIGHEST));
+
     @ParameterizedTest
     @FieldSource("versionTypeConflict")
     @FieldSource("versionComponentConflict")
     @FieldSource("versionQualifierConflict")
+    @FieldSource("tagModeConflict")
     void badInput(List<String> keys) {
         // given configuration properties input by the user
         Map<String, String> properties = keys.stream().collect(Collectors.toMap(key -> key, key -> "true"));
 
         // when building configuration, then bad input throws an exception
         assertThrows(IllegalArgumentException.class, () -> ConfigurationBuilder.build(dummyPath, properties));
+    }
+
+    @ParameterizedTest
+    @FieldSource("tagModeParsed")
+    void tagModeParsed(TagModeInput input) {
+        // given configuration properties input by the user
+        Map<String, String> properties = input.keys().stream().collect(Collectors.toMap(key -> key, key -> "true"));
+
+        // when building configuration, then the tag mode reflects the properties, nearest being the default
+        assertEquals(
+                input.expected(),
+                ConfigurationBuilder.build(dummyPath, properties).tagMode());
     }
 }

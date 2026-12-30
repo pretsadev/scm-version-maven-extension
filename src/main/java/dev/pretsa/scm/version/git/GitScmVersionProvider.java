@@ -29,7 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Provides version from git scm system, the latest release tag reachable from HEAD is used
+ * Provides version from git scm system, the release tag that is the current version depends on which method is called, see {@link ScmVersionProvider}
  */
 @Named
 @Singleton
@@ -57,8 +57,33 @@ public class GitScmVersionProvider implements ScmVersionProvider {
      */
     private static final BinaryOperator<Version> HIGHEST = BinaryOperator.maxBy(Comparator.naturalOrder());
 
+    /**
+     * A strategy walking the history from HEAD looking for the release tag that is the current version
+     */
+    @FunctionalInterface
+    private interface TagLookup {
+
+        /**
+         * @param walk rev walk, nothing is marked start yet
+         * @param head HEAD commit id
+         * @param releaseTags release tags keyed by the object they point to, not empty
+         * @return the version, or null when no release tag matches
+         * @throws IOException when the repository cannot be read
+         */
+        Version lookup(RevWalk walk, ObjectId head, Map<ObjectId, Version> releaseTags) throws IOException;
+    }
+
     @Override
-    public Optional<Version> getLatestVersion(Path directory) {
+    public Optional<Version> getNearestVersion(Path directory) {
+        return version(directory, GitScmVersionProvider::nearestFirstParentVersion);
+    }
+
+    @Override
+    public Optional<Version> getHighestVersion(Path directory) {
+        return version(directory, GitScmVersionProvider::highestReachableVersion);
+    }
+
+    private Optional<Version> version(Path directory, TagLookup lookup) {
 
         FileRepositoryBuilder repositoryBuilder = new FileRepositoryBuilder().findGitDir(directory.toFile());
 
@@ -92,7 +117,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
                 return Optional.empty();
             }
 
-            return Optional.ofNullable(latestReachableVersion(walk, head, releaseTags));
+            return Optional.ofNullable(lookup.lookup(walk, head, releaseTags));
         } catch (IOException | RevWalkException e) {
             // iterating a rev walk wraps IOException in the unchecked RevWalkException
             throw new ScmTagException("Error reading git repository [%s]".formatted(directory), e);
@@ -121,7 +146,31 @@ public class GitScmVersionProvider implements ScmVersionProvider {
     }
 
     /**
-     * Walk the history from HEAD collecting release tags on reachable commits, the highest version wins regardless of the tag order.
+     * Walk the first parent chain from HEAD, the version of the first tagged commit wins like git describe --first-parent would.
+     * Release tags on merged branches are not on the chain and are ignored, when multiple release tags point to the same commit the highest version wins
+     * @param walk rev walk, its start is set to HEAD
+     * @param head HEAD commit id
+     * @param releaseTags release tags keyed by the object they point to, not empty
+     * @return the nearest version, or null when no release tag is on the first parent chain
+     * @throws IOException when the repository cannot be read
+     */
+    private static Version nearestFirstParentVersion(RevWalk walk, ObjectId head, Map<ObjectId, Version> releaseTags)
+            throws IOException {
+        walk.setRetainBody(false);
+        walk.setFirstParent(true);
+        walk.markStart(walk.parseCommit(head));
+
+        for (RevCommit commit : walk) {
+            Version version = releaseTags.get(commit);
+            if (version != null) {
+                return version;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Walk the whole history from HEAD collecting release tags on reachable commits, the highest version wins regardless of the tag order.
      * The walk is cut short once the highest version found is the highest release tag, nothing deeper can win
      * @param walk rev walk, its start is set to HEAD
      * @param head HEAD commit id
@@ -129,7 +178,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
      * @return the highest reachable version, or null when no release tag is reachable from HEAD
      * @throws IOException when the repository cannot be read
      */
-    private static Version latestReachableVersion(RevWalk walk, ObjectId head, Map<ObjectId, Version> releaseTags)
+    private static Version highestReachableVersion(RevWalk walk, ObjectId head, Map<ObjectId, Version> releaseTags)
             throws IOException {
         walk.setRetainBody(false);
         walk.markStart(walk.parseCommit(head));

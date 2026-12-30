@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.pretsa.scm.version.Configuration;
 import dev.pretsa.scm.version.ConfigurationBuilder;
 import dev.pretsa.scm.version.ScmTagException;
+import dev.pretsa.scm.version.TagMode;
 import dev.pretsa.scm.version.Version;
 import dev.pretsa.scm.version.VersionProvider;
 import java.io.IOException;
@@ -36,14 +37,25 @@ class GitScmVersionProviderTest {
     @TempDir
     Path tempDir;
 
-    GitScmVersionProvider gitScmTagProvider = new GitScmVersionProvider();
+    GitScmVersionProvider gitScmVersionProvider = new GitScmVersionProvider();
 
     private Git init() throws GitAPIException {
         return Git.init().setDirectory(tempDir.toFile()).call();
     }
 
-    private Optional<Version> latestVersion() {
-        return gitScmTagProvider.getLatestVersion(tempDir);
+    private Optional<Version> nearestVersion() {
+        return version(TagMode.NEAREST);
+    }
+
+    private Optional<Version> version(TagMode mode) {
+        return version(tempDir, mode);
+    }
+
+    private Optional<Version> version(Path directory, TagMode mode) {
+        return switch (mode) {
+            case NEAREST -> gitScmVersionProvider.getNearestVersion(directory);
+            case HIGHEST -> gitScmVersionProvider.getHighestVersion(directory);
+        };
     }
 
     private static RevCommit commit(Git git, String message) throws GitAPIException, IOException {
@@ -110,6 +122,27 @@ class GitScmVersionProviderTest {
 
     record TagVersion(String tag, String expectedVersion) {}
 
+    record TagModeVersion(TagMode mode, Version expected) {}
+
+    /**
+     * Tag the current branch and merge it back into the branch it was created from, both having moved so the merge is a real merge commit.
+     * The tag is then reachable only through the second parent of the merge commit, it is not on the first parent chain
+     */
+    private static void mergeBranchTaggedOnTip(Git git, String tag) throws GitAPIException, IOException {
+        String main = git.getRepository().getFullBranch();
+        git.branchCreate().setName("release").call();
+        git.checkout().setName("release").call();
+        commit(git, "release-fix");
+        tag(git, tag, true);
+
+        git.checkout().setName(main).call();
+        commit(git, "main-moves-on");
+        git.merge()
+                .include(git.getRepository().findRef("release"))
+                .setMessage("merge release")
+                .call();
+    }
+
     static List<TagVersion> releaseTags = List.of(
             new TagVersion("1.2.3", "1.2.3"),
             new TagVersion("v1.2.3", "1.2.3"),
@@ -162,7 +195,7 @@ class GitScmVersionProviderTest {
             commit(git, "first");
             tag(git, tag, true);
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -179,7 +212,7 @@ class GitScmVersionProviderTest {
             commit(git, "first");
             tag(git, tag, false);
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -204,7 +237,7 @@ class GitScmVersionProviderTest {
             commit(git, "fifth");
             tag(git, tag, true);
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -221,7 +254,7 @@ class GitScmVersionProviderTest {
             commit(git, "first");
             tag(git, tag, true);
 
-            assertTrue(latestVersion().isEmpty());
+            assertTrue(nearestVersion().isEmpty());
         }
     }
 
@@ -242,7 +275,7 @@ class GitScmVersionProviderTest {
             commit(git, "first");
             tag(git, tag, true);
 
-            assertTrue(latestVersion().isEmpty());
+            assertTrue(nearestVersion().isEmpty());
         }
     }
 
@@ -254,7 +287,7 @@ class GitScmVersionProviderTest {
             commit(git, "second");
             tag(git, "v1.2.3", false);
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -266,7 +299,7 @@ class GitScmVersionProviderTest {
             commit(git, "second");
             commit(git, "third");
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -279,7 +312,7 @@ class GitScmVersionProviderTest {
             tag(git, "v1.2.4-rc.1", true);
 
             // the release candidate is not a release, the last release is still 1.2.3
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -290,12 +323,13 @@ class GitScmVersionProviderTest {
             tag(git, "1.2.3", true);
             tag(git, "1.2.4", true);
 
-            assertEquals(Optional.of(new Version(1, 2, 4)), latestVersion());
+            assertEquals(Optional.of(new Version(1, 2, 4)), nearestVersion());
         }
     }
 
-    @Test
-    void repoWithTagsOnUnmergedBranch() throws Exception {
+    @ParameterizedTest
+    @EnumSource(TagMode.class)
+    void repoWithTagsOnUnmergedBranch(TagMode mode) throws Exception {
         try (Git git = init()) {
             String main = git.getRepository().getFullBranch();
             commit(git, "first");
@@ -310,12 +344,13 @@ class GitScmVersionProviderTest {
             commit(git, "second");
 
             // 2.0.0 is not reachable from HEAD
-            assertEquals(Optional.of(new Version(1, 3, 0)), latestVersion());
+            assertEquals(Optional.of(new Version(1, 3, 0)), version(mode));
         }
     }
 
-    @Test
-    void repoWithMergedHotfixBranch() throws Exception {
+    @ParameterizedTest
+    @EnumSource(TagMode.class)
+    void repoWithMergedHotfixBranch(TagMode mode) throws Exception {
         try (Git git = init()) {
             String main = git.getRepository().getFullBranch();
             commit(git, "first");
@@ -334,13 +369,14 @@ class GitScmVersionProviderTest {
                     .setMessage("merge hotfix")
                     .call();
 
-            // 1.2.5 is reachable but lower than 1.3.0
-            assertEquals(Optional.of(new Version(1, 3, 0)), latestVersion());
+            // 1.2.5 is on the merged hotfix branch, reachable through the second parent but lower than 1.3.0
+            assertEquals(Optional.of(new Version(1, 3, 0)), version(mode));
         }
     }
 
-    @Test
-    void higherReleaseTagOnOlderCommitBeatsNewerLowerTag() throws Exception {
+    @ParameterizedTest
+    @EnumSource(TagMode.class)
+    void mergedHotfixTaggedAfterReleaseIsOutranked(TagMode mode) throws Exception {
         try (Git git = init()) {
             Instant release = Instant.parse("2026-01-01T00:00:00Z");
             String main = git.getRepository().getFullBranch();
@@ -348,8 +384,8 @@ class GitScmVersionProviderTest {
             tag(git, "1.3.0", true);
             commitAt(git, "second", release.plusSeconds(3600));
 
-            // a hotfix tagged 1.2.5 lands later than the 1.3.0 release, so it is met first when walking the history
-            // back
+            // a hotfix tagged 1.2.5 lands later than the 1.3.0 release, walking all parents by commit date it is met
+            // first
             git.branchCreate().setName("hotfix").setStartPoint(first.getName()).call();
             git.checkout().setName("hotfix").call();
             commitAt(git, "hotfix", release.plusSeconds(3 * 3600));
@@ -361,27 +397,37 @@ class GitScmVersionProviderTest {
                     .setMessage("merge hotfix")
                     .call();
 
-            // 1.2.5 is met first, the walk has to carry on to 1.3.0 instead of stopping at the first tag met like git
-            // describe would
-            assertEquals(Optional.of(new Version(1, 3, 0)), latestVersion());
+            // NEAREST never meets 1.2.5 as it is not on the first parent chain, HIGHEST meets it first and has to carry
+            // on to
+            // 1.3.0 instead of stopping at the first tag met like git describe would
+            assertEquals(Optional.of(new Version(1, 3, 0)), version(mode));
         }
     }
 
-    @Test
-    void higherReleaseTagOnOlderCommitWinsOverLowerTagOnHead() throws Exception {
+    static List<TagModeVersion> lowerTagOnHeadAndHigherTagOnOlderCommit = List.of(
+            new TagModeVersion(TagMode.NEAREST, new Version(1, 2, 5)),
+            new TagModeVersion(TagMode.HIGHEST, new Version(1, 3, 0)));
+
+    @ParameterizedTest
+    @FieldSource("lowerTagOnHeadAndHigherTagOnOlderCommit")
+    void lowerTagOnHeadAndHigherTagOnOlderCommit(TagModeVersion expected) throws Exception {
         try (Git git = init()) {
             commit(git, "first");
             tag(git, "1.3.0", true);
             commit(git, "second");
             tag(git, "1.2.5", true);
 
-            // 1.2.5 is the tag on HEAD, the higher 1.3.0 on an older commit is still the latest release
-            assertEquals(Optional.of(new Version(1, 3, 0)), latestVersion());
+            // 1.2.5 is the tag on HEAD, it is the nearest one while 1.3.0 is the highest one
+            assertEquals(Optional.of(expected.expected()), version(expected.mode()));
         }
     }
 
-    @Test
-    void sameVersionTaggedOnTwoCommits() throws Exception {
+    static List<TagModeVersion> twoTagsOnTheChain = List.of(
+            new TagModeVersion(TagMode.NEAREST, new Version(1, 2, 2)), new TagModeVersion(TagMode.HIGHEST, V1_2_3));
+
+    @ParameterizedTest
+    @FieldSource("twoTagsOnTheChain")
+    void lowerTagNearerHeadThanHigherTag(TagModeVersion expected) throws Exception {
         try (Git git = init()) {
             commit(git, "first");
             tag(git, "1.2.3", true);
@@ -390,8 +436,37 @@ class GitScmVersionProviderTest {
             commit(git, "third");
             tag(git, "1.2.2", true);
 
-            // 1.2.2 is met first, 1.2.3 is still higher even though it is tagged on two commits
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            // 1.2.2 on HEAD is met first, it is the nearest one while 1.2.3 tagged on two commits is the highest one
+            assertEquals(Optional.of(expected.expected()), version(expected.mode()));
+        }
+    }
+
+    static List<TagModeVersion> tagOnMergedBranchTip = List.of(
+            new TagModeVersion(TagMode.NEAREST, new Version(1, 1, 0)),
+            new TagModeVersion(TagMode.HIGHEST, new Version(1, 2, 0)));
+
+    @ParameterizedTest
+    @FieldSource("tagOnMergedBranchTip")
+    void releaseTagOnMergedBranchTip(TagModeVersion expected) throws Exception {
+        try (Git git = init()) {
+            commit(git, "base");
+            tag(git, "1.1.0", true);
+            mergeBranchTaggedOnTip(git, "1.2.0");
+
+            // 1.2.0 lives on the merged branch tip, NEAREST only sees the 1.1.0 on the first parent chain
+            assertEquals(Optional.of(expected.expected()), version(expected.mode()));
+        }
+    }
+
+    @Test
+    void nearestWithReleaseTagOnlyOnMergedBranch() throws Exception {
+        try (Git git = init()) {
+            commit(git, "base");
+            mergeBranchTaggedOnTip(git, "1.2.0");
+
+            // nothing on the first parent chain is tagged, the version is missing rather than 1.2.0
+            assertTrue(nearestVersion().isEmpty());
+            assertEquals(Optional.of(new Version(1, 2, 0)), version(TagMode.HIGHEST));
         }
     }
 
@@ -409,7 +484,7 @@ class GitScmVersionProviderTest {
             assertTrue(Files.readString(tempDir.resolve(".git").resolve("packed-refs"))
                     .contains("^"));
 
-            assertEquals(Optional.of(new Version(1, 2, 4)), latestVersion());
+            assertEquals(Optional.of(new Version(1, 2, 4)), nearestVersion());
         }
     }
 
@@ -420,7 +495,7 @@ class GitScmVersionProviderTest {
             tag(git, TagKind.NESTED, "1.2.3");
 
             // a tag pointing to another tag has to be peeled recursively down to the commit
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -431,7 +506,7 @@ class GitScmVersionProviderTest {
             commit(git, "first");
             tag(git, kind, "1.2.3");
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
 
             // gc packs both the refs and the objects, annotated and nested tags then carry their peeled commit in the
             // packed refs file while lightweight tags do not
@@ -440,7 +515,7 @@ class GitScmVersionProviderTest {
             assertTrue(packedRefs.contains("refs/tags/1.2.3"));
             assertEquals(kind != TagKind.LIGHTWEIGHT, packedRefs.contains("^"));
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -464,7 +539,7 @@ class GitScmVersionProviderTest {
                         .call();
             }
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -478,7 +553,7 @@ class GitScmVersionProviderTest {
 
             git.checkout().setName(first.getName()).call();
 
-            assertEquals(Optional.of(V1_2_3), latestVersion());
+            assertEquals(Optional.of(V1_2_3), nearestVersion());
         }
     }
 
@@ -487,19 +562,20 @@ class GitScmVersionProviderTest {
         try (Git git = init()) {
             commit(git, "first");
 
-            assertTrue(latestVersion().isEmpty());
+            assertTrue(nearestVersion().isEmpty());
         }
     }
 
     @Test
     void repoWithoutHead() throws Exception {
         try (Git git = init()) {
-            assertTrue(latestVersion().isEmpty());
+            assertTrue(nearestVersion().isEmpty());
         }
     }
 
-    @Test
-    void repoWithUnreadableObject() throws Exception {
+    @ParameterizedTest
+    @EnumSource(TagMode.class)
+    void repoWithUnreadableObject(TagMode mode) throws Exception {
         try (Git git = init()) {
             RevCommit first = commit(git, "first");
             commit(git, "second");
@@ -512,13 +588,14 @@ class GitScmVersionProviderTest {
                     .resolve(id.getName().substring(0, 2))
                     .resolve(id.getName().substring(2)));
 
-            ScmTagException exception = assertThrows(ScmTagException.class, this::latestVersion);
+            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(mode));
             assertTrue(exception.getMessage().contains("Error reading"));
         }
     }
 
-    @Test
-    void shallowRepo() throws Exception {
+    @ParameterizedTest
+    @EnumSource(TagMode.class)
+    void shallowRepo(TagMode mode) throws Exception {
         try (Git git = init()) {
             RevCommit first = commit(git, "first");
             tag(git, "v1.2.3", true);
@@ -527,8 +604,8 @@ class GitScmVersionProviderTest {
             Files.writeString(
                     tempDir.resolve(".git").resolve("shallow"), first.getId().getName() + "\n");
 
-            // the version cannot be reliably determined, it is not merely missing
-            ScmTagException exception = assertThrows(ScmTagException.class, this::latestVersion);
+            // the version cannot be reliably determined in any mode, it is not merely missing
+            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(mode));
             assertTrue(exception.getMessage().contains("Shallow"));
         }
     }
@@ -551,13 +628,12 @@ class GitScmVersionProviderTest {
             Files.writeString(gitDir.resolve("gitdir"), "%s\n".formatted(worktree.resolve(".git")));
             Files.writeString(gitDir.resolve("HEAD"), "ref: %s\n".formatted(branch));
 
-            assertEquals(Optional.of(V1_2_3), gitScmTagProvider.getLatestVersion(worktree));
+            assertEquals(Optional.of(V1_2_3), version(worktree, TagMode.NEAREST));
 
             Files.writeString(
                     tempDir.resolve(".git").resolve("shallow"),
                     git.getRepository().resolve("HEAD").getName() + "\n");
-            ScmTagException exception =
-                    assertThrows(ScmTagException.class, () -> gitScmTagProvider.getLatestVersion(worktree));
+            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(worktree, TagMode.NEAREST));
             assertTrue(exception.getMessage().contains("Shallow"));
         }
     }
@@ -570,7 +646,7 @@ class GitScmVersionProviderTest {
             Files.writeString(
                     tempDir.resolve(".git").resolve("shallow"), first.getId().getName() + "\n");
 
-            VersionProvider versionProvider = new VersionProvider(gitScmTagProvider);
+            VersionProvider versionProvider = new VersionProvider(gitScmVersionProvider);
             Configuration snapshot = ConfigurationBuilder.build(tempDir, Map.of(Configuration.KEY_NEXT, "true"));
             Configuration release =
                     ConfigurationBuilder.build(tempDir, Map.of(Configuration.KEY_NEXT_PATCH_RELEASE, "true"));
@@ -581,6 +657,6 @@ class GitScmVersionProviderTest {
 
     @Test
     void notRepo() {
-        assertTrue(latestVersion().isEmpty());
+        assertTrue(nearestVersion().isEmpty());
     }
 }

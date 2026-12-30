@@ -57,16 +57,21 @@ public class VersionProvider {
     }
 
     /**
-     * Get the current version from scm, the default version is assumed when there is no version history at all, snapshot and release versions are handled the same way.
+     * Get the current version from scm, the release tag that counts as the current one depends on the configured {@link TagMode}.
+     * The default version is assumed when there is no version history at all, snapshot and release versions are handled the same way.
      * A version that cannot be reliably determined is never replaced by the default version, it would be silently wrong
      * @param configuration configurations
      * @return current version from scm
      * @throws ScmTagException when the current version cannot be reliably loaded from scm
      */
     private Version currentVersion(Configuration configuration) {
-        Optional<Version> latestVersion = scm.getLatestVersion(configuration.directory());
-        if (latestVersion.isPresent()) {
-            return latestVersion.get();
+        // the release tag that counts as the current one depends on the configured tag mode
+        Optional<Version> currentVersion = switch (configuration.tagMode()) {
+            case NEAREST -> scm.getNearestVersion(configuration.directory());
+            case HIGHEST -> scm.getHighestVersion(configuration.directory());
+        };
+        if (currentVersion.isPresent()) {
+            return currentVersion.get();
         }
 
         logger.atWarn()
