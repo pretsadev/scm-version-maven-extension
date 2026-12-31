@@ -16,6 +16,9 @@ public class ConfigurationBuilder {
     private static final String VERSION_TYPE = "version type";
     private static final String NEXT_VERSION_COMPONENT = "next version component";
     private static final String VERSION_QUALIFIER = "version qualifier";
+    private static final String TAG_MODE = "tag mode";
+    private static final String TAG_PREFIX = "tag prefix";
+    private static final String TAG_PREFIX_SEPARATOR = "tag prefix separator";
 
     private ConfigurationBuilder() {}
 
@@ -31,8 +34,11 @@ public class ConfigurationBuilder {
         VersionType versionType = getVersionType(properties.keySet());
         Version.Component nextVersionComponent = getNextVersionComponent(versionType, properties.keySet());
         VersionQualifier versionQualifier = getVersionQualifier(properties.keySet());
+        TagMode tagMode = getTagMode(properties.keySet());
+        TagConvention tagConvention = getTagConvention(properties);
 
-        return new Configuration(directory, versionType, nextVersionComponent, versionQualifier);
+        return new Configuration(
+                directory, versionType, nextVersionComponent, versionQualifier, tagMode, tagConvention);
     }
 
     private static VersionType getVersionType(Set<String> keys) {
@@ -154,6 +160,58 @@ public class ConfigurationBuilder {
                 || keys.contains(Configuration.KEY_NEXT_MAJOR_SNAPSHOT)
                 || keys.contains(Configuration.KEY_NEXT_MINOR_SNAPSHOT)
                 || keys.contains(Configuration.KEY_NEXT_PATCH_SNAPSHOT);
+    }
+
+    private static TagMode getTagMode(Set<String> keys) {
+        boolean containsNearest = keys.contains(Configuration.KEY_NEAREST);
+        boolean containsHighest = keys.contains(Configuration.KEY_HIGHEST);
+
+        if (containsNearest && containsHighest) {
+            throw new IllegalArgumentException("Multiple tag modes present, only one is allowed [NEAREST, HIGHEST].");
+        }
+
+        if (containsHighest) {
+            logUserDefinedProperty(TAG_MODE, TagMode.HIGHEST.name());
+            return TagMode.HIGHEST;
+        }
+        if (containsNearest) {
+            logUserDefinedProperty(TAG_MODE, TagMode.NEAREST.name());
+            return TagMode.NEAREST;
+        }
+
+        logDefaultProperty(TAG_MODE, TagMode.NEAREST.name());
+        return TagMode.NEAREST;
+    }
+
+    /**
+     * The only properties whose value matters, every other one is activated by its presence alone
+     */
+    private static TagConvention getTagConvention(Map<String, String> properties) {
+        String prefix = value(properties, Configuration.KEY_PREFIX);
+        if (prefix.isEmpty()) {
+            if (properties.containsKey(Configuration.KEY_PREFIX_SEPARATOR)) {
+                throw new IllegalArgumentException("Tag prefix separator present, but no tag prefix is defined.");
+            }
+
+            logDefaultProperty(TAG_PREFIX, "any");
+            return TagConvention.ANY_PREFIX;
+        }
+        logUserDefinedProperty(TAG_PREFIX, prefix);
+
+        // the separator only matters next to a prefix, it defaults to the most common one
+        String separator = "-";
+        if (properties.containsKey(Configuration.KEY_PREFIX_SEPARATOR)) {
+            separator = value(properties, Configuration.KEY_PREFIX_SEPARATOR);
+            logUserDefinedProperty(TAG_PREFIX_SEPARATOR, separator);
+        } else {
+            logDefaultProperty(TAG_PREFIX_SEPARATOR, separator);
+        }
+        return new TagConvention(prefix, separator);
+    }
+
+    private static String value(Map<String, String> properties, String key) {
+        String value = properties.get(key);
+        return value == null ? "" : value;
     }
 
     private static void logUserDefinedProperty(String key, String value) {
