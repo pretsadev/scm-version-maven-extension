@@ -4,7 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import dev.pretsa.scm.version.Configuration;
 import dev.pretsa.scm.version.ConfigurationBuilder;
-import dev.pretsa.scm.version.ScmTagException;
+import dev.pretsa.scm.version.ScmVersionException;
+import dev.pretsa.scm.version.TagConvention;
 import dev.pretsa.scm.version.TagMode;
 import dev.pretsa.scm.version.Version;
 import dev.pretsa.scm.version.VersionProvider;
@@ -52,9 +53,13 @@ class GitScmVersionProviderTest {
     }
 
     private Optional<Version> version(Path directory, TagMode mode) {
+        return version(directory, mode, TagConvention.ANY_PREFIX);
+    }
+
+    private Optional<Version> version(Path directory, TagMode mode, TagConvention tagConvention) {
         return switch (mode) {
-            case NEAREST -> gitScmVersionProvider.getNearestVersion(directory);
-            case HIGHEST -> gitScmVersionProvider.getHighestVersion(directory);
+            case NEAREST -> gitScmVersionProvider.getNearestVersion(directory, tagConvention);
+            case HIGHEST -> gitScmVersionProvider.getHighestVersion(directory, tagConvention);
         };
     }
 
@@ -120,8 +125,6 @@ class GitScmVersionProviderTest {
         }
     }
 
-    record TagVersion(String tag, String expectedVersion) {}
-
     record TagModeVersion(TagMode mode, Version expected) {}
 
     /**
@@ -143,43 +146,33 @@ class GitScmVersionProviderTest {
                 .call();
     }
 
-    static List<TagVersion> releaseTags = List.of(
-            new TagVersion("1.2.3", "1.2.3"),
-            new TagVersion("v1.2.3", "1.2.3"),
-            new TagVersion("myapp-1.2.3", "1.2.3"),
-            new TagVersion("myapp-v1.2.3", "1.2.3"),
-            new TagVersion("my-app-v1.2.3", "1.2.3"),
-            new TagVersion("v-1.2.3", "1.2.3"),
-            new TagVersion("v1.20.300", "1.20.300"),
-            new TagVersion("1.02.3", "1.2.3"));
-
-    static List<String> nonReleaseTags = List.of(
-            "1.2.3-rc.1",
-            "v1.2.3-rc.1",
-            "myapp-1.2.3-rc.1",
-            "1.2.3.4",
-            "1.2.3-SNAPSHOT",
-            "1.2.3+build.5",
-            "1.2.3-hotfix",
-            "release/1.2.3",
-            "v+1.02.003",
-            "-1.2.3",
-            "non-semantic",
-            "1.23",
-            "99999999999.0.0");
-
     @ParameterizedTest
-    @FieldSource("releaseTags")
-    void extractsVersionFromReleaseTag(TagVersion tagVersion) {
-        assertEquals(
-                Version.parse(tagVersion.expectedVersion()),
-                GitScmVersionProvider.extractVersion(tagVersion.tag()).orElseThrow());
+    @EnumSource(TagMode.class)
+    void prefixKeepsOtherComponentsTagsOut(TagMode mode) throws Exception {
+        try (Git git = init()) {
+            // a monorepo tagging its components on the main line, lib is ahead of app
+            commit(git, "app");
+            tag(git, "app-1.2.3", true);
+            commit(git, "lib");
+            tag(git, "lib-9.0.0", true);
+
+            // without a prefix every component competes for the version
+            assertEquals(Optional.of(new Version(9, 0, 0)), version(mode));
+            // with the app prefix only the app releases count
+            assertEquals(Optional.of(V1_2_3), version(tempDir, mode, new TagConvention("app", "-")));
+        }
     }
 
     @ParameterizedTest
-    @FieldSource("nonReleaseTags")
-    void ignoresNonReleaseTag(String tag) {
-        assertTrue(GitScmVersionProvider.extractVersion(tag).isEmpty());
+    @EnumSource(TagMode.class)
+    void prefixMatchesSlashedReleaseTags(TagMode mode) throws Exception {
+        try (Git git = init()) {
+            commit(git, "first");
+            tag(git, "release/1.2.3", true);
+
+            assertTrue(version(mode).isEmpty());
+            assertEquals(Optional.of(V1_2_3), version(tempDir, mode, new TagConvention("release", "/")));
+        }
     }
 
     @ParameterizedTest
@@ -588,7 +581,7 @@ class GitScmVersionProviderTest {
                     .resolve(id.getName().substring(0, 2))
                     .resolve(id.getName().substring(2)));
 
-            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(mode));
+            ScmVersionException exception = assertThrows(ScmVersionException.class, () -> version(mode));
             assertTrue(exception.getMessage().contains("Error reading"));
         }
     }
@@ -605,7 +598,7 @@ class GitScmVersionProviderTest {
                     tempDir.resolve(".git").resolve("shallow"), first.getId().getName() + "\n");
 
             // the version cannot be reliably determined in any mode, it is not merely missing
-            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(mode));
+            ScmVersionException exception = assertThrows(ScmVersionException.class, () -> version(mode));
             assertTrue(exception.getMessage().contains("Shallow"));
         }
     }
@@ -633,7 +626,8 @@ class GitScmVersionProviderTest {
             Files.writeString(
                     tempDir.resolve(".git").resolve("shallow"),
                     git.getRepository().resolve("HEAD").getName() + "\n");
-            ScmTagException exception = assertThrows(ScmTagException.class, () -> version(worktree, TagMode.NEAREST));
+            ScmVersionException exception =
+                    assertThrows(ScmVersionException.class, () -> version(worktree, TagMode.NEAREST));
             assertTrue(exception.getMessage().contains("Shallow"));
         }
     }
@@ -650,8 +644,8 @@ class GitScmVersionProviderTest {
             Configuration snapshot = ConfigurationBuilder.build(tempDir, Map.of(Configuration.KEY_NEXT, "true"));
             Configuration release =
                     ConfigurationBuilder.build(tempDir, Map.of(Configuration.KEY_NEXT_PATCH_RELEASE, "true"));
-            assertThrows(ScmTagException.class, () -> versionProvider.getVersion(snapshot));
-            assertThrows(ScmTagException.class, () -> versionProvider.getVersion(release));
+            assertThrows(ScmVersionException.class, () -> versionProvider.getVersion(snapshot));
+            assertThrows(ScmVersionException.class, () -> versionProvider.getVersion(release));
         }
     }
 

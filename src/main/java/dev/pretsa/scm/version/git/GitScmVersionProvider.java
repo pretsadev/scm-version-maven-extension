@@ -1,7 +1,8 @@
 package dev.pretsa.scm.version.git;
 
-import dev.pretsa.scm.version.ScmTagException;
+import dev.pretsa.scm.version.ScmVersionException;
 import dev.pretsa.scm.version.ScmVersionProvider;
+import dev.pretsa.scm.version.TagConvention;
 import dev.pretsa.scm.version.Version;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,8 +14,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BinaryOperator;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.apache.maven.api.di.Named;
 import org.apache.maven.api.di.Singleton;
 import org.eclipse.jgit.errors.RevWalkException;
@@ -36,16 +35,6 @@ import org.slf4j.LoggerFactory;
 public class GitScmVersionProvider implements ScmVersionProvider {
 
     private static final Logger logger = LoggerFactory.getLogger(GitScmVersionProvider.class);
-
-    /**
-     * Pattern that strictly matches a release tag name, a semantic version with optional v and optional prefix ending with a dash e.g.,
-     * 1.2.3
-     * v1.2.3
-     * app-1.2.3
-     * app-v1.2.3
-     * Pre-release, build metadata and any other suffix are not release tags e.g., 1.2.3-rc.1, 1.2.3+build.5, 1.2.3.4
-     */
-    private static final Pattern RELEASE_TAG_PATTERN = Pattern.compile("(?:.+-)?v?([0-9]+\\.[0-9]+\\.[0-9]+)");
 
     /**
      * File present on a shallow clone, its history is incomplete so tags reachable from HEAD cannot be determined reliably
@@ -74,16 +63,16 @@ public class GitScmVersionProvider implements ScmVersionProvider {
     }
 
     @Override
-    public Optional<Version> getNearestVersion(Path directory) {
-        return version(directory, GitScmVersionProvider::nearestFirstParentVersion);
+    public Optional<Version> getNearestVersion(Path directory, TagConvention tagConvention) {
+        return version(directory, tagConvention, GitScmVersionProvider::nearestFirstParentVersion);
     }
 
     @Override
-    public Optional<Version> getHighestVersion(Path directory) {
-        return version(directory, GitScmVersionProvider::highestReachableVersion);
+    public Optional<Version> getHighestVersion(Path directory, TagConvention tagConvention) {
+        return version(directory, tagConvention, GitScmVersionProvider::highestReachableVersion);
     }
 
-    private Optional<Version> version(Path directory, TagLookup lookup) {
+    private Optional<Version> version(Path directory, TagConvention tagConvention, TagLookup lookup) {
 
         FileRepositoryBuilder repositoryBuilder = new FileRepositoryBuilder().findGitDir(directory.toFile());
 
@@ -97,7 +86,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
 
             // the shallow file lives in the common git directory, which is not the git directory of a linked worktree
             if (Files.isRegularFile(repository.getCommonDirectory().toPath().resolve(SHALLOW_FILE))) {
-                throw new ScmTagException(
+                throw new ScmVersionException(
                         "Shallow git repository [%s], fetch the full history to compute the version e.g., git fetch --unshallow"
                                 .formatted(directory));
             }
@@ -108,11 +97,12 @@ public class GitScmVersionProvider implements ScmVersionProvider {
                 return Optional.empty();
             }
 
-            Map<ObjectId, Version> releaseTags = releaseTags(repository);
+            Map<ObjectId, Version> releaseTags = releaseTags(repository, tagConvention);
             logger.atDebug()
                     .addArgument(releaseTags.size())
+                    .addArgument(tagConvention)
                     .addArgument(directory)
-                    .log("Found {} release tags in {}");
+                    .log("Found {} release tags with {} prefix in {}");
             if (releaseTags.isEmpty()) {
                 return Optional.empty();
             }
@@ -120,7 +110,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
             return Optional.ofNullable(lookup.lookup(walk, head, releaseTags));
         } catch (IOException | RevWalkException e) {
             // iterating a rev walk wraps IOException in the unchecked RevWalkException
-            throw new ScmTagException("Error reading git repository [%s]".formatted(directory), e);
+            throw new ScmVersionException("Error reading git repository [%s]".formatted(directory), e);
         }
     }
 
@@ -128,13 +118,15 @@ public class GitScmVersionProvider implements ScmVersionProvider {
      * Collect release tags keyed by the object they point to, when multiple release tags point to the same object the highest version wins.
      * Peeling resolves annotated and nested tags to the object they ultimately point to, lightweight tags point to it directly
      * @param repository git repository
+     * @param tagConvention what a release tag looks like
      * @return release tags keyed by the object they point to
      * @throws IOException when the repository cannot be read
      */
-    private static Map<ObjectId, Version> releaseTags(Repository repository) throws IOException {
+    private static Map<ObjectId, Version> releaseTags(Repository repository, TagConvention tagConvention)
+            throws IOException {
         Map<ObjectId, Version> releaseTags = new HashMap<>();
         for (Ref ref : repository.getRefDatabase().getRefsByPrefix(Constants.R_TAGS)) {
-            Optional<Version> version = extractVersion(Repository.shortenRefName(ref.getName()));
+            Optional<Version> version = tagConvention.parse(Repository.shortenRefName(ref.getName()));
             if (version.isPresent()) {
                 Ref peeled = repository.getRefDatabase().peel(ref);
                 // the peeled id is null for lightweight tags, they point directly to the object
@@ -146,7 +138,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
     }
 
     /**
-     * Walk the first parent chain from HEAD, the version of the first tagged commit wins like git describe --first-parent would.
+     * Walk the first parent chain from HEAD, the version of the first tagged commit wins like git describe --tags --first-parent would.
      * Release tags on merged branches are not on the chain and are ignored, when multiple release tags point to the same commit the highest version wins
      * @param walk rev walk, its start is set to HEAD
      * @param head HEAD commit id
@@ -170,7 +162,7 @@ public class GitScmVersionProvider implements ScmVersionProvider {
     }
 
     /**
-     * Walk the whole history from HEAD collecting release tags on reachable commits, the highest version wins regardless of the tag order.
+     * Walk the history from HEAD collecting release tags on reachable commits, the highest version wins regardless of the tag order.
      * The walk is cut short once the highest version found is the highest release tag, nothing deeper can win
      * @param walk rev walk, its start is set to HEAD
      * @param head HEAD commit id
@@ -195,24 +187,5 @@ public class GitScmVersionProvider implements ScmVersionProvider {
             }
         }
         return latest;
-    }
-
-    /**
-     * Extract the version from a tag name
-     * @param tag tag name
-     * @return version, or empty when the tag is not a release tag
-     */
-    static Optional<Version> extractVersion(String tag) {
-        Matcher matcher = RELEASE_TAG_PATTERN.matcher(tag);
-        if (!matcher.matches()) {
-            return Optional.empty();
-        }
-
-        try {
-            return Optional.of(Version.parse(matcher.group(1)));
-        } catch (IllegalArgumentException e) {
-            // a version component is out of the integer range, the tag cannot be used
-            return Optional.empty();
-        }
     }
 }

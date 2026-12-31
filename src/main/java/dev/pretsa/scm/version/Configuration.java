@@ -9,13 +9,15 @@ import java.nio.file.Path;
  * @param nextVersionComponent next version component, only valid when version type is {@link VersionType#NEXT}
  * @param versionQualifier version qualifier
  * @param tagMode tag mode, which release tag is the current version
+ * @param tagConvention what a release tag looks like
  */
 public record Configuration(
         Path directory,
         VersionType versionType,
         Version.Component nextVersionComponent,
         VersionQualifier versionQualifier,
-        TagMode tagMode) {
+        TagMode tagMode,
+        TagConvention tagConvention) {
 
     /**
      * Property key for the final version to be used as the project version
@@ -96,6 +98,18 @@ public record Configuration(
      * Property key denoting tag mode {@link TagMode#HIGHEST}
      */
     public static final String KEY_HIGHEST = "scm.highest";
+
+    /**
+     * Property key denoting the release tag prefix, its value is the prefix e.g., {@code -Dscm.prefix=app} matches {@code app-1.2.3} and {@code app-v1.2.3}.
+     * Unlike the other keys the value matters, without it any prefix is accepted
+     */
+    public static final String KEY_PREFIX = "scm.prefix";
+
+    /**
+     * Property key denoting the separator between the release tag prefix and the version, its value is the separator e.g., {@code -Dscm.prefix.separator=_}.
+     * Only meaningful together with {@link #KEY_PREFIX}, defaults to a dash
+     */
+    public static final String KEY_PREFIX_SEPARATOR = "scm.prefix.separator";
 
     /**
      * Short configuration description text

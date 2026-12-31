@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +23,9 @@ class VersionProviderTest {
     static final Path dummyPath = Paths.get("dummy");
     static final String CURRENT_SCM_VERSION = "0.0.0";
 
-    static final ScmVersionProvider noReleaseTags = answering(directory -> Optional.empty());
-    static final ScmVersionProvider unreliable = answering(directory -> {
-        throw new ScmTagException("Shallow git repository [" + directory + "]");
+    static final ScmVersionProvider noReleaseTags = answering((directory, tagConvention) -> Optional.empty());
+    static final ScmVersionProvider unreliable = answering((directory, tagConvention) -> {
+        throw new ScmVersionException("Shallow git repository [" + directory + "]");
     });
 
     record TestData(String scmVersion, String expectedVersion, Configuration configuration) {
@@ -40,7 +41,10 @@ class VersionProviderTest {
     }
 
     static Configuration configuration(String... keys) {
-        Map<String, String> properties = Arrays.stream(keys).collect(Collectors.toMap(key -> key, key -> "true"));
+        return configuration(Arrays.stream(keys).collect(Collectors.toMap(key -> key, key -> "true")));
+    }
+
+    static Configuration configuration(Map<String, String> properties) {
         return ConfigurationBuilder.build(dummyPath, properties);
     }
 
@@ -92,8 +96,8 @@ class VersionProviderTest {
     @FieldSource("fromNonZeroCurrent")
     void validVersion(TestData testData) {
         // when scm returns the current version
-        VersionProvider versionProvider =
-                new VersionProvider(answering(repositoryDir -> Optional.of(Version.parse(testData.scmVersion()))));
+        VersionProvider versionProvider = new VersionProvider(
+                answering((repositoryDir, tagConvention) -> Optional.of(Version.parse(testData.scmVersion()))));
 
         // then the version matches the expected version
         String version = versionProvider.getVersion(testData.configuration());
@@ -115,9 +119,10 @@ class VersionProviderTest {
     void unreliableVersionFailsIdenticallyForSnapshotsAndReleases() {
         // the version would be silently wrong, e.g., on a shallow clone: snapshot and release versions are handled the
         // same way
-        assertThrows(ScmTagException.class, () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT)));
         assertThrows(
-                ScmTagException.class,
+                ScmVersionException.class, () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT)));
+        assertThrows(
+                ScmVersionException.class,
                 () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT_PATCH_RELEASE)));
     }
 
@@ -127,12 +132,12 @@ class VersionProviderTest {
         ScmVersionProvider scm = new ScmVersionProvider() {
 
             @Override
-            public Optional<Version> getNearestVersion(Path directory) {
+            public Optional<Version> getNearestVersion(Path directory, TagConvention tagConvention) {
                 return Optional.of(new Version(1, 2, 3));
             }
 
             @Override
-            public Optional<Version> getHighestVersion(Path directory) {
+            public Optional<Version> getHighestVersion(Path directory, TagConvention tagConvention) {
                 return Optional.of(new Version(2, 0, 0));
             }
         };
@@ -142,5 +147,22 @@ class VersionProviderTest {
         assertEquals("1.2.3", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE)));
         assertEquals("1.2.3", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE, KEY_NEAREST)));
         assertEquals("2.0.0", versionProvider.getVersion(configuration(KEY_CURRENT, KEY_RELEASE, KEY_HIGHEST)));
+    }
+
+    @Test
+    void tagConventionIsPassedToTheScm() {
+        // given a scm recording the tag convention it is asked with
+        List<TagConvention> asked = new ArrayList<>();
+        VersionProvider versionProvider = new VersionProvider(answering((directory, tagConvention) -> {
+            asked.add(tagConvention);
+            return Optional.of(new Version(1, 2, 3));
+        }));
+
+        // then the configured tag convention reaches the scm, any prefix being the default
+        versionProvider.getVersion(configuration());
+        versionProvider.getVersion(configuration(Map.of(KEY_PREFIX, "app")));
+        versionProvider.getVersion(configuration(Map.of(KEY_PREFIX, "app", KEY_PREFIX_SEPARATOR, "_")));
+        assertEquals(
+                List.of(TagConvention.ANY_PREFIX, new TagConvention("app", "-"), new TagConvention("app", "_")), asked);
     }
 }

@@ -36,7 +36,7 @@ public class VersionProvider {
      * Compute version based on given configurations
      * @param configuration configurations
      * @return the computed version
-     * @throws ScmTagException when the current version cannot be reliably loaded from scm, the computed version would be silently wrong
+     * @throws ScmVersionException when the current version cannot be reliably loaded from scm, the computed version would be silently wrong
      */
     public String getVersion(Configuration configuration) {
         Version currentVersion = currentVersion(configuration);
@@ -62,13 +62,13 @@ public class VersionProvider {
      * A version that cannot be reliably determined is never replaced by the default version, it would be silently wrong
      * @param configuration configurations
      * @return current version from scm
-     * @throws ScmTagException when the current version cannot be reliably loaded from scm
+     * @throws ScmVersionException when the current version cannot be reliably loaded from scm
      */
     private Version currentVersion(Configuration configuration) {
         // the release tag that counts as the current one depends on the configured tag mode
         Optional<Version> currentVersion = switch (configuration.tagMode()) {
-            case NEAREST -> scm.getNearestVersion(configuration.directory());
-            case HIGHEST -> scm.getHighestVersion(configuration.directory());
+            case NEAREST -> scm.getNearestVersion(configuration.directory(), configuration.tagConvention());
+            case HIGHEST -> scm.getHighestVersion(configuration.directory(), configuration.tagConvention());
         };
         if (currentVersion.isPresent()) {
             return currentVersion.get();

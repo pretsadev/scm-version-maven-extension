@@ -4,7 +4,7 @@ import static dev.pretsa.scm.version.Configuration.*;
 import static dev.pretsa.scm.version.ScmVersionProviders.answering;
 import static org.junit.jupiter.api.Assertions.*;
 
-import dev.pretsa.scm.version.ScmTagException;
+import dev.pretsa.scm.version.ScmVersionException;
 import dev.pretsa.scm.version.ScmVersionProvider;
 import dev.pretsa.scm.version.Version;
 import dev.pretsa.scm.version.VersionProvider;
@@ -21,10 +21,10 @@ class VersionPropertyContributorTest {
     static final Path dummyPath = Paths.get("dummy");
 
     static final VersionProvider dummyVersionProvider =
-            new VersionProvider(answering(repositoryDir -> Optional.of(new Version(1, 2, 3))));
+            new VersionProvider(answering((repositoryDir, tagConvention) -> Optional.of(new Version(1, 2, 3))));
 
-    static final ScmVersionProvider unreliable = answering(repositoryDir -> {
-        throw new ScmTagException("Shallow git repository [" + repositoryDir + "]");
+    static final ScmVersionProvider unreliable = answering((repositoryDir, tagConvention) -> {
+        throw new ScmVersionException("Shallow git repository [" + repositoryDir + "]");
     });
 
     // maven user properties can be immutable, the builder keeps whatever it is given
@@ -127,6 +127,7 @@ class VersionPropertyContributorTest {
 
         // then the failure propagates to fail the build, the default version would be silently wrong
         assertThrows(
-                ScmTagException.class, () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
+                ScmVersionException.class,
+                () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
     }
 }

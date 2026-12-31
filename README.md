@@ -84,6 +84,7 @@ sequenceDiagram
 [DEBUG] No user defined property for next version component, value set to PATCH
 [DEBUG] No user defined property for version qualifier, value set to SNAPSHOT
 [DEBUG] No user defined property for tag mode, value set to NEAREST
+[DEBUG] No user defined property for tag prefix, value set to any
 [INFO] scm.version property computed to [1.2.4-SNAPSHOT] as the [NEXT PATCH SNAPSHOT]
 ```
 
@@ -97,12 +98,13 @@ To keep it simple `scm-version-maven-extension` assumes that
 - `scm-version-maven-extension` works with both annotated and lightweight Git tags
 
 ## Tag conventions
-- A release tag is `[prefix-][v]MAJOR.MINOR.PATCH` e.g. `1.2.3`, `v1.2.3`, `myapp-1.2.3`, `myapp-v1.2.3`
-- Any other tag is not a release and is ignored e.g. `1.2.3-rc.1`, `1.2.3+build.5`, `1.2.3.4`, `1.2.3-SNAPSHOT`, `release/1.2.3`
+- A release tag is `[prefix[separator]]v MAJOR.MINOR.PATCH` e.g. `1.2.3`, `v1.2.3`, `myapp-1.2.3`, `myapp-v1.2.3`, the `v` is always optional
+- Any other tag is not a release and is ignored e.g. `1.2.3-rc.1`, `1.2.3+build.5`, `1.2.3.4`, `1.2.3-SNAPSHOT`
+- By default any prefix ending with a dash is accepted, which is loose e.g. `rc-1.2.3` counts as the release `1.2.3` and in a monorepo every component competes for the version. A prefix can be configured, see option 5
 - Which release tag is the current one depends on the tag mode, see option 4
 - Release tags on commits not reachable from `HEAD` e.g., on an unmerged branch, are ignored
 
-## `scm-version-maven-extension` has four main options that can be combined to get the desired behavior
+## `scm-version-maven-extension` has five main options that can be combined to get the desired behavior
 
 ### 1. Version type: This tells `scm-version-maven-extension` what version to compute
 > [!NOTE]  
@@ -166,6 +168,35 @@ mvn verify -Dscm.current -Dscm.release
 mvn verify -Dscm.current -Dscm.release -Dscm.highest
 ```
 
+
+### 5. Tag prefix: This tells `scm-version-maven-extension` which tags are the releases of this project
+> [!NOTE]  
+> Defaults to any prefix if no option is supplied
+
+| Option              | Activate with          | Description |
+|---------------------|------------------------|-------------|
+| Prefix              | scm.prefix             | Only the tags starting with the prefix are releases, its value is the prefix e.g. `-Dscm.prefix=app` matches `app-1.2.3` and `app-v1.2.3` and ignores `lib-9.0.0`, `rc-1.2.3` or `myapp-1.2.3` |
+| Prefix separator    | scm.prefix.separator   | What separates the prefix from the version, its value is the separator. Defaults to `-`, only meaningful together with the prefix |
+
+Unlike the other options these two use their value: `-Dscm.prefix=app` means the prefix `app`, an empty or absent value means no prefix.
+
+- A monorepo tagging its components e.g., `app-1.2.3` and `lib-9.0.0`, only the `app` releases count
+```
+mvn verify -Dscm.prefix=app
+```
+- A prefix with a custom separator e.g., `app_1.2.3` and `app_v1.2.3`
+```
+mvn verify -Dscm.prefix=app -Dscm.prefix.separator=_
+```
+- Slashed tags e.g., `release/1.2.3`
+```
+mvn verify -Dscm.prefix=release -Dscm.prefix.separator=/
+```
+- A prefix glued to the version e.g., `JDK17.0.1`
+```
+mvn verify -Dscm.prefix=JDK -Dscm.prefix.separator=
+```
+
 ## Shorthand options
 > [!TIP]  
 > Shorthand options are available for easier usage
@@ -225,7 +256,7 @@ mvn verify -Dscm.next.minor.release
 # When the version cannot be computed
 
 > [!NOTE]
-> Options are activated by their presence, values are ignored e.g., `-Dscm.next=false` activates `NEXT`
+> Options are activated by their presence, values are ignored e.g., `-Dscm.next=false` activates `NEXT`. The only exceptions are `scm.prefix` and `scm.prefix.separator`, whose value is the prefix and its separator
 
 Snapshot and release versions are handled the same way, there is no fail fast for one and fallback for the other
 - When there is no version history at all a default version of `0.0.0` is assumed and a warning is logged
@@ -257,6 +288,11 @@ Snapshot and release versions are handled the same way, there is no fail fast fo
 ```
 [ERROR] Multiple version types present, only one is allowed [NEXT, CURRENT].
 [ERROR] Multiple tag modes present, only one is allowed [NEAREST, HIGHEST].
+```
+
+- A prefix separator without a prefix e.g., `mvn verify -Dscm.prefix.separator=_`, it would be ignored silently otherwise
+```
+[ERROR] Tag prefix separator present, but no tag prefix is defined.
 ```
 
 # Performance
