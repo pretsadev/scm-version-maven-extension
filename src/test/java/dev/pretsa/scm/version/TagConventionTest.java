@@ -139,7 +139,7 @@ class TagConventionTest {
         assertEquals(new TagConvention("app", "-"), new TagConvention("app", "-"));
         assertNotEquals(new TagConvention("app", "-"), new TagConvention("app", "_"));
         assertNotEquals(new TagConvention("app", "-"), new TagConvention("lib", "-"));
-        assertNotEquals(new TagConvention("app", "-"), "app-");
+        assertNotEquals("app-", new TagConvention("app", "-"));
         assertEquals("any prefix", TagConvention.ANY_PREFIX.toString());
         assertEquals("app-", new TagConvention("app", "-").toString());
     }

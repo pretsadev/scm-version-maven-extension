@@ -13,7 +13,7 @@ public record Version(int major, int minor, int patch) implements Comparable<Ver
     /**
      * Strict MAJOR.MINOR.PATCH of non-negative integers, leading zeros are tolerated
      */
-    private static final Pattern VERSION_PATTERN = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+");
+    private static final Pattern VERSION_PATTERN = Pattern.compile("\\d+\\.\\d+\\.\\d+");
 
     /**
      * version component
@@ -101,6 +101,6 @@ public record Version(int major, int minor, int patch) implements Comparable<Ver
         }
 
         int minorComparison = Integer.compare(minor, other.minor);
-        return minorComparison != 0 ? minorComparison : Integer.compare(patch, other.patch);
+        return minorComparison == 0 ? Integer.compare(patch, other.patch) : minorComparison;
     }
 }

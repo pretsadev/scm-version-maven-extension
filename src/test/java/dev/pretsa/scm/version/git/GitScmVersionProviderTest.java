@@ -616,10 +616,11 @@ class GitScmVersionProviderTest {
             Path gitDir = tempDir.resolve(".git").resolve("worktrees").resolve("worktree");
             Files.createDirectories(worktree);
             Files.createDirectories(gitDir);
-            Files.writeString(worktree.resolve(".git"), "gitdir: %s\n".formatted(gitDir));
+            // git metadata files always use LF whatever the platform
+            Files.writeString(worktree.resolve(".git"), "gitdir: " + gitDir + "\n");
             Files.writeString(gitDir.resolve("commondir"), "../..\n");
-            Files.writeString(gitDir.resolve("gitdir"), "%s\n".formatted(worktree.resolve(".git")));
-            Files.writeString(gitDir.resolve("HEAD"), "ref: %s\n".formatted(branch));
+            Files.writeString(gitDir.resolve("gitdir"), worktree.resolve(".git") + "\n");
+            Files.writeString(gitDir.resolve("HEAD"), "ref: " + branch + "\n");
 
             assertEquals(Optional.of(V1_2_3), version(worktree, TagMode.NEAREST));
 

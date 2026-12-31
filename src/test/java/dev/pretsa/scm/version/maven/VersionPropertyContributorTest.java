@@ -95,9 +95,9 @@ class VersionPropertyContributorTest {
 
         // then the failure propagates to fail the build with the cause instead of returning properties without
         // scm.version
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
-                () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
+        ProtoSession protoSession = protoSession(inputUserProperties);
+        IllegalArgumentException exception =
+                assertThrows(IllegalArgumentException.class, () -> versionPropertyContributor.contribute(protoSession));
         assertTrue(exception.getMessage().contains("Multiple version types"));
     }
 
@@ -110,9 +110,9 @@ class VersionPropertyContributorTest {
         Map<String, String> inputUserProperties = Map.of(KEY_NEAREST, "true", KEY_HIGHEST, "true");
 
         // then the failure propagates to fail the build with the cause
-        IllegalArgumentException exception = assertThrows(
-                IllegalArgumentException.class,
-                () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
+        ProtoSession protoSession = protoSession(inputUserProperties);
+        IllegalArgumentException exception =
+                assertThrows(IllegalArgumentException.class, () -> versionPropertyContributor.contribute(protoSession));
         assertTrue(exception.getMessage().contains("Multiple tag modes"));
     }
 
@@ -126,8 +126,7 @@ class VersionPropertyContributorTest {
         Map<String, String> inputUserProperties = Map.of(KEY_NEXT, "true");
 
         // then the failure propagates to fail the build, the default version would be silently wrong
-        assertThrows(
-                ScmVersionException.class,
-                () -> versionPropertyContributor.contribute(protoSession(inputUserProperties)));
+        ProtoSession protoSession = protoSession(inputUserProperties);
+        assertThrows(ScmVersionException.class, () -> versionPropertyContributor.contribute(protoSession));
     }
 }

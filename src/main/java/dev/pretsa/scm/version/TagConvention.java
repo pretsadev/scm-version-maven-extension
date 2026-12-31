@@ -17,7 +17,7 @@ public final class TagConvention {
      */
     public static final TagConvention ANY_PREFIX = new TagConvention("", "");
 
-    private static final String VERSION = "([0-9]+\\.[0-9]+\\.[0-9]+)";
+    private static final String VERSION = "(\\d+\\.\\d+\\.\\d+)";
     private static final String ANY_PREFIX_PATTERN = "(?:.+-)?";
 
     private final String prefix;

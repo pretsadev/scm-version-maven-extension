@@ -119,11 +119,11 @@ class VersionProviderTest {
     void unreliableVersionFailsIdenticallyForSnapshotsAndReleases() {
         // the version would be silently wrong, e.g., on a shallow clone: snapshot and release versions are handled the
         // same way
-        assertThrows(
-                ScmVersionException.class, () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT)));
-        assertThrows(
-                ScmVersionException.class,
-                () -> new VersionProvider(unreliable).getVersion(configuration(KEY_NEXT_PATCH_RELEASE)));
+        VersionProvider versionProvider = new VersionProvider(unreliable);
+        Configuration snapshot = configuration(KEY_NEXT);
+        Configuration release = configuration(KEY_NEXT_PATCH_RELEASE);
+        assertThrows(ScmVersionException.class, () -> versionProvider.getVersion(snapshot));
+        assertThrows(ScmVersionException.class, () -> versionProvider.getVersion(release));
     }
 
     @Test
